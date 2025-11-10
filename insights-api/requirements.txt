@@ -1,0 +1,11 @@
+google-adk
+litellm
+toolbox-core
+fastapi[standard]
+pydantic
+pip-system-certs
+python-dotenv
+asyncpg
+psycopg2-binary
+sqlalchemy
+aiofiles

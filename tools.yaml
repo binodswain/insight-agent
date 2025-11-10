@@ -1,0 +1,204 @@
+sources:
+    ecommerce-pg-source:
+        kind: postgres
+        host: xxxx
+        port: 5432
+        database: postgres
+        user: postgres
+        password: xxx
+tools:
+    # User Management Tools
+    search-users-by-name:
+        kind: postgres-sql
+        source: ecommerce-pg-source
+        description: Search for users by first name or last name.
+        parameters:
+            - name: name
+              type: string
+              description: The first name or last name of the user to search for.
+        statement: SELECT id, username, email, first_name, last_name, phone, created_at FROM users WHERE first_name ILIKE '%' || $1 || '%' OR last_name ILIKE '%' || $1 || '%' OR username ILIKE '%' || $1 || '%';
+    get-user-by-email:
+        kind: postgres-sql
+        source: ecommerce-pg-source
+        description: Get user details by email address.
+        parameters:
+            - name: email
+              type: string
+              description: The email address of the user.
+        statement: SELECT id, username, email, first_name, last_name, phone, created_at, is_active FROM users WHERE email = $1;
+
+    # Product Tools
+    search-products-by-name:
+        kind: postgres-sql
+        source: ecommerce-pg-source
+        description: Search for products by name or description.
+        parameters:
+            - name: product_name
+              type: string
+              description: The name or keyword to search for products.
+        statement: SELECT id, name, description, price, cost, stock_quantity, rating, review_count FROM products WHERE name ILIKE '%' || $1 || '%' OR description ILIKE '%' || $1 || '%' ORDER BY rating DESC;
+    get-products-by-category:
+        kind: postgres-sql
+        source: ecommerce-pg-source
+        description: Get all products in a specific category.
+        parameters:
+            - name: category_name
+              type: string
+              description: The name of the product category.
+        statement: SELECT p.id, p.name, p.price, p.stock_quantity, p.rating, c.name as category FROM products p JOIN categories c ON p.category_id = c.id WHERE c.name ILIKE '%' || $1 || '%' ORDER BY p.rating DESC;
+    get-low-stock-products:
+        kind: postgres-sql
+        source: ecommerce-pg-source
+        description: Get products with low stock quantity (below threshold).
+        parameters:
+            - name: threshold
+              type: integer
+              description: The stock quantity threshold to identify low stock items.
+        statement: SELECT id, name, stock_quantity, price FROM products WHERE stock_quantity < $1 AND is_active = TRUE ORDER BY stock_quantity ASC;
+
+    # Order Tools
+    get-user-orders:
+        kind: postgres-sql
+        source: ecommerce-pg-source
+        description: Get all orders for a specific user by user ID.
+        parameters:
+            - name: user_id
+              type: integer
+              description: The ID of the user.
+        statement: SELECT id, order_number, order_date, total_amount, tax_amount, shipping_amount, status, payment_status FROM orders WHERE user_id = $1 ORDER BY order_date DESC;
+    search-orders-by-status:
+        kind: postgres-sql
+        source: ecommerce-pg-source
+        description: Search for orders with a specific status (pending, processing, shipped, delivered, cancelled).
+        parameters:
+            - name: order_status
+              type: string
+              description: The status of the order to search for.
+        statement: SELECT id, order_number, user_id, order_date, total_amount, status, payment_status FROM orders WHERE status = $1 ORDER BY order_date DESC;
+    get-order-details:
+        kind: postgres-sql
+        source: ecommerce-pg-source
+        description: Get detailed information about an order including items, quantities, and prices.
+        parameters:
+            - name: order_id
+              type: integer
+              description: The ID of the order.
+        statement: SELECT oi.id, oi.product_id, p.name, oi.quantity, oi.unit_price, oi.total_price, oi.discount_amount FROM order_items oi JOIN products p ON oi.product_id = p.id WHERE oi.order_id = $1;
+
+    # Sales Analytics Tools
+    get-sales-by-category:
+        kind: postgres-sql
+        source: ecommerce-pg-source
+        description: Get sales metrics grouped by product category.
+        parameters: []
+        statement: SELECT c.name as category, COUNT(oi.id) as total_items_sold, SUM(oi.total_price) as total_revenue, AVG(oi.unit_price) as avg_product_price FROM categories c LEFT JOIN products p ON c.id = p.category_id LEFT JOIN order_items oi ON p.id = oi.product_id LEFT JOIN orders o ON oi.order_id = o.id AND o.status != 'cancelled' GROUP BY c.id, c.name ORDER BY total_revenue DESC;
+    get-top-products:
+        kind: postgres-sql
+        source: ecommerce-pg-source
+        description: Get the top performing products by sales or rating.
+        parameters:
+            - name: limit_count
+              type: integer
+              description: Number of top products to retrieve.
+        statement: SELECT id, name, rating, review_count, SUM(oi.quantity) as total_sold, SUM(oi.total_price) as total_revenue FROM products p LEFT JOIN order_items oi ON p.id = oi.product_id GROUP BY p.id, p.name, p.rating, p.review_count ORDER BY total_revenue DESC LIMIT $1;
+    get-revenue-by-date:
+        kind: postgres-sql
+        source: ecommerce-pg-source
+        description: Get revenue metrics for a specific date range.
+        parameters:
+            - name: start_date
+              type: string
+              description: Start date in YYYY-MM-DD format.
+            - name: end_date
+              type: string
+              description: End date in YYYY-MM-DD format.
+        statement: SELECT DATE(order_date) as order_date, COUNT(id) as order_count, SUM(total_amount) as daily_revenue, AVG(total_amount) as avg_order_value FROM orders WHERE status != 'cancelled' AND order_date BETWEEN CAST($1 as date) AND CAST($2 as date) GROUP BY DATE(order_date) ORDER BY order_date DESC;
+
+    # Customer Analytics Tools
+    get-customer-metrics:
+        kind: postgres-sql
+        source: ecommerce-pg-source
+        description: Get customer metrics including total orders and average order value.
+        parameters:
+            - name: user_id
+              type: integer
+              description: The ID of the user/customer.
+        statement: SELECT u.id, u.username, u.email, COUNT(o.id) as total_orders, SUM(o.total_amount) as total_spent, AVG(o.total_amount) as avg_order_value FROM users u LEFT JOIN orders o ON u.id = o.user_id WHERE u.id = $1 GROUP BY u.id, u.username, u.email;
+    get-active-customers:
+        kind: postgres-sql
+        source: ecommerce-pg-source
+        description: Get list of active customers who have placed orders.
+        parameters:
+            - name: min_orders
+              type: integer
+              description: Minimum number of orders to filter customers.
+        statement: SELECT u.id, u.username, u.email, COUNT(o.id) as order_count, SUM(o.total_amount) as total_spent FROM users u JOIN orders o ON u.id = o.user_id WHERE o.status != 'cancelled' GROUP BY u.id, u.username, u.email HAVING COUNT(o.id) >= $1 ORDER BY total_spent DESC;
+
+    # Operational
+    get-unpaid-orders:
+        kind: postgres-sql
+        source: ecommerce-pg-source
+        description: Get all orders with unpaid payment status.
+        parameters: []
+        statement: SELECT id, order_number, user_id, order_date, total_amount, status, payment_method FROM orders WHERE payment_status = 'unpaid' ORDER BY order_date DESC;
+    get-inventory-status:
+        kind: postgres-sql
+        source: ecommerce-pg-source
+        description: Get current inventory status for all products.
+        parameters: []
+        statement: SELECT p.id, p.name, p.stock_quantity, p.price, c.name as category, CASE WHEN p.stock_quantity = 0 THEN 'Out of Stock' WHEN p.stock_quantity < 50 THEN 'Low Stock' WHEN p.stock_quantity < 200 THEN 'Medium Stock' ELSE 'High Stock' END as inventory_status FROM products p JOIN categories c ON p.category_id = c.id WHERE p.is_active = TRUE ORDER BY p.stock_quantity ASC;
+
+    # PostgreSQL Utility Tools
+    postgres-list-tables:
+        kind: postgres-list-tables
+        source: ecommerce-pg-source
+        description: Use this tool to retrieve schema information for all or specified tables in the ecommerce database. Output format can be simple (only table names) or detailed.
+
+    postgres-list-active-queries:
+        kind: postgres-list-active-queries
+        source: ecommerce-pg-source
+        description: List all active queries currently running in the PostgreSQL database. Useful for monitoring and performance analysis.
+
+    postgres-list-available-extensions:
+        kind: postgres-list-available-extensions
+        source: ecommerce-pg-source
+        description: List all available extensions that can be installed in the PostgreSQL database.
+
+    postgres-list-installed-extensions:
+        kind: postgres-list-installed-extensions
+        source: ecommerce-pg-source
+        description: List all extensions that are currently installed in the PostgreSQL database.
+
+    postgres-execute-sql:
+        kind: postgres-execute-sql
+        source: ecommerce-pg-source
+        description: Run parameterized SQL statements in PostgreSQL. Use this for dynamic queries and complex operations.
+
+toolsets:
+    ecommerce-toolset:
+        - search-users-by-name
+        - get-user-by-email
+        - search-products-by-name
+        - get-products-by-category
+        - get-low-stock-products
+        - get-user-orders
+        - search-orders-by-status
+        - get-order-details
+        - get-sales-by-category
+        - get-top-products
+        - get-revenue-by-date
+        - get-customer-metrics
+        - get-active-customers
+        - get-unpaid-orders
+        - get-inventory-status
+        - postgres-list-tables
+        - postgres-list-active-queries
+        - postgres-list-available-extensions
+        - postgres-list-installed-extensions
+        - postgres-execute-sql
+    pg-toolset:
+        - postgres-list-tables
+        - postgres-list-active-queries
+        - postgres-list-available-extensions
+        - postgres-list-installed-extensions
+        - postgres-execute-sql

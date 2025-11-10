@@ -1,0 +1,107 @@
+# Multi-stage Dockerfile for Insights Application
+# This builds both frontend and backend in a single container with nginx as reverse proxy
+
+# ============================================================================
+# Stage 1: Build Frontend
+# ============================================================================
+FROM node:20-alpine AS frontend-builder
+
+WORKDIR /app/insights-app
+
+# Copy package files
+COPY insights-app/package.json insights-app/pnpm-lock.yaml ./
+
+# Install pnpm and dependencies
+RUN npm install -g pnpm && pnpm install --frozen-lockfile
+
+# Copy frontend source code
+COPY insights-app/ ./
+
+# Set build-time environment variable for API URL
+# In production, API will be available at /api due to nginx proxy
+ENV VITE_API_URL=/api
+
+# Build the frontend application
+RUN pnpm build
+
+# Verify build output exists
+RUN ls -la /app/insights-app/dist
+
+# ============================================================================
+# Stage 2: Prepare Backend
+# ============================================================================
+FROM python:3.11-slim AS backend-builder
+
+WORKDIR /app
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y \
+    gcc \
+    g++ \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy requirements file
+COPY insights-api/requirements.txt /app/insights-api/
+
+# Install Python dependencies (suppress root user warning)
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir --root-user-action=ignore -r /app/insights-api/requirements.txt
+
+# ============================================================================
+# Stage 3: Final Production Image
+# ============================================================================
+FROM python:3.11-slim
+
+# Set working directory to /app (not /app/insights-api)
+# This ensures PYTHONPATH works correctly for module resolution
+WORKDIR /app
+
+# Install nginx, curl, wget, netcat (for health checks), and other runtime dependencies
+RUN apt-get update && apt-get install -y \
+    nginx \
+    curl \
+    wget \
+    netcat-openbsd \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy Python dependencies from builder
+COPY --from=backend-builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
+COPY --from=backend-builder /usr/local/bin /usr/local/bin
+
+# Copy backend application
+COPY insights-api/ /app/insights-api/
+
+# Copy built frontend to nginx html directory
+COPY --from=frontend-builder /app/insights-app/dist /usr/share/nginx/html
+
+# Copy nginx configuration
+COPY nginx.conf /etc/nginx/nginx.conf
+
+# Copy entry script
+COPY entry.sh /app/entry.sh
+RUN chmod +x /app/entry.sh
+
+# Copy any additional files needed (schema, etc.)
+COPY ecommerce_schema.sql /app/
+
+# Create directories with proper permissions for non-root user
+RUN mkdir -p /var/log/nginx /var/cache/nginx /var/lib/nginx && \
+    chown -R 1000:1000 /var/log/nginx /var/cache/nginx /var/lib/nginx /tmp && \
+    chmod -R 755 /var/log/nginx /var/cache/nginx /var/lib/nginx
+
+# Expose port 8080 (Cloud Run default)
+EXPOSE 8080
+
+# Set environment variables
+# PYTHONUNBUFFERED=1 ensures logs appear immediately (no buffering)
+# PYTHONPATH includes both /app and /app/insights-api for proper module resolution
+ENV PYTHONUNBUFFERED=1
+ENV GOOGLE_GENAI_USE_VERTEXAI=0
+ENV PYTHONPATH=/app:/app/insights-api
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+    CMD curl -f http://localhost:8080/health || exit 1
+
+# Start services using entry script
+CMD ["/app/entry.sh"]

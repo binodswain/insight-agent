@@ -1,0 +1,60 @@
+# Git
+.git
+.gitignore
+
+# Documentation
+*.md
+!README.md
+
+# Node modules (will be installed during build)
+insights-app/node_modules
+insights-app/dist
+node_modules
+
+# Python environments
+.venv
+venv
+env
+ENV
+
+# Python cache
+**/__pycache__
+**/*.pyc
+**/*.pyo
+**/*.pyd
+.Python
+**/*.so
+**/*.egg
+**/*.egg-info
+**/dist
+**/build
+**/.pytest_cache
+
+# Environment files
+**/.env
+**/.env.local
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+**/*.log
+
+# Test files
+**/test_*.py
+**/tests/
+**/*.test.js
+**/*.spec.js
+
+# Development tools
+.zencoder/

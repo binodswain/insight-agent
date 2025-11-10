@@ -1,0 +1,197 @@
+╔════════════════════════════════════════════════════════════════════════════════╗
+║                    INSIGHT AGENT - ARCHITECTURE OVERVIEW                       ║
+╚════════════════════════════════════════════════════════════════════════════════╝
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         CLIENT LAYER (React 19)                            │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                             │
+│  App.jsx (1058 lines)                                                       │
+│  ├─ Routing (React Router v7)                                              │
+│  │  ├─ /                    → ERDiagram.jsx                                │
+│  │  ├─ /workflow            → Workflow.jsx                                 │
+│  │  ├─ /workflow/*          → Specific workflow UIs                        │
+│  │  └─ /reports             → Reports.jsx                                  │
+│  │                                                                         │
+│  ├─ Resizable Chat Sidebar (30% default)                                   │
+│  │  ├─ ChatInput.jsx                                                       │
+│  │  ├─ Session history                                                     │
+│  │  └─ Background settings                                                 │
+│  │                                                                         │
+│  └─ Floating Navigation Bar                                                │
+│                                                                             │
+│  Key Components:                                                             │
+│  ├─ ERDiagram.jsx (898 lines)      - React Flow graph visualization        │
+│  ├─ Workflow.jsx                   - Streaming event handler               │
+│  ├─ InventoryHealthWorkflow.jsx    - Specific workflow UI                  │
+│  ├─ OrderAnomalyWorkflow.jsx       - Specific workflow UI                  │
+│  ├─ CustomerInsightWorkflow.jsx    - Specific workflow UI                  │
+│  ├─ TableChat.jsx (28KB)           - Context-aware queries                 │
+│  └─ ChatInput.jsx                  - Message composition                   │
+│                                                                             │
+│  State Management:                                                           │
+│  ├─ useState: messages[], sessionId, nodes, edges                           │
+│  ├─ localStorage: chat_session_id, app_username                             │
+│  ├─ React Query: Server state caching (@tanstack/react-query)             │
+│  └─ React Router: URL-based routing state                                   │
+│                                                                             │
+│  Build: Vite v7.1.7 (ESBuild) → dist/ folder                              │
+│         Tailwind CSS v4.1.16 via Vite plugin                               │
+│         React Flow v12.9.0 for graph visualization                         │
+│                                                                             │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                     ↓ (Fetch API)
+┌─────────────────────────────────────────────────────────────────────────────┐
+│               API GATEWAY (FastAPI + Reverse Proxy)                          │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                             │
+│  Core Endpoints:                                                             │
+│  ├─ GET  /health                                                            │
+│  ├─ GET  /er-diagram                → SchemaService                         │
+│  ├─ POST /chat                      → Coordinator Agent                     │
+│  ├─ GET  /chat/history/{session_id} → Session Service                      │
+│  ├─ GET  /sessions/{user_id}        → Session list                         │
+│  ├─ POST /workflow/data-quality     → Streaming events                     │
+│  ├─ POST /workflow/inventory-health → Streaming events                     │
+│  ├─ POST /workflow/order-anomaly    → Streaming events                     │
+│  └─ POST /workflow/customer-insight → Streaming events                     │
+│                                                                             │
+│  Request Format:                                                             │
+│  {                                                                           │
+│    "message": "natural language query",                                     │
+│    "user_id": "username",                                                   │
+│    "session_id": "uuid"                                                     │
+│  }                                                                           │
+│                                                                             │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                     ↓
+┌─────────────────────────────────────────────────────────────────────────────┐
+│         BACKEND LAYER (FastAPI + Google ADK Agents)                         │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                             │
+│  api_service.py (1038 lines)                                                 │
+│  ├─ FastAPI app setup & CORS                                                │
+│  ├─ Request validation (Pydantic)                                           │
+│  ├─ Agent runners initialization                                            │
+│  ├─ Route handlers                                                          │
+│  └─ Streaming response handlers                                             │
+│                                                                             │
+│  Agent Orchestration (Google ADK):                                           │
+│                                                                             │
+│  ┌─────────────────────────────────────────────────────┐                   │
+│  │  Coordinator Agent (Main Router)                    │                   │
+│  │  Model: Gemini 2.5 Flash Lite                       │                   │
+│  └──────────────────┬──────────────────────────────────┘                   │
+│                     │                                                      │
+│        ┌────────────┼────────────┐                                         │
+│        ↓            ↓            ↓                                         │
+│   ┌─────────┐  ┌──────────┐  ┌──────────────┐                             │
+│   │SQL Agent│  │Schema    │  │Workflow      │                             │
+│   │         │  │Agent     │  │Agents        │                             │
+│   │Handles: │  │          │  │   (4 types)  │                             │
+│   │·Queries │  │Inspects: │  │              │                             │
+│   │·Analytics│  │·Tables   │  │1. DataQual   │                             │
+│   │·Data ops │  │·Fields   │  │2. Inventory  │                             │
+│   │          │  │·Schemas  │  │3. OrderAnom  │                             │
+│   │          │  │·Rels     │  │4. CustIns    │                             │
+│   └─────────┘  └──────────┘  └──────────────┘                             │
+│        │            │                 │                                   │
+│        └────────────┼─────────────────┘                                   │
+│                     │                                                      │
+│                     ↓                                                      │
+│          ┌──────────────────┐                                             │
+│          │ Session Service  │                                             │
+│          │ (State Mgmt)     │                                             │
+│          ├──────────────────┤                                             │
+│          │ InMemory OR      │                                             │
+│          │ PostgreSQL       │                                             │
+│          └──────────────────┘                                             │
+│                     │                                                      │
+│                     ↓                                                      │
+│          ┌──────────────────┐                                             │
+│          │ SchemaService    │                                             │
+│          │ (Metadata)       │                                             │
+│          └──────────────────┘                                             │
+│                                                                             │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                     ↓
+┌─────────────────────────────────────────────────────────────────────────────┐
+│              DATABASE LAYER (PostgreSQL + Schema)                           │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                             │
+│  Tables (ecommerce_schema.sql):                                              │
+│  ├─ users           - Customer data                                         │
+│  ├─ orders          - Order transactions                                    │
+│  ├─ order_items     - Line items per order                                  │
+│  ├─ products        - Product catalog                                       │
+│  ├─ inventory       - Stock levels                                          │
+│  ├─ categories      - Product categories                                    │
+│  ├─ reviews         - Product reviews                                       │
+│  └─ [other tables]  - Additional ecommerce data                             │
+│                                                                             │
+│  Supported Queries:                                                          │
+│  ├─ Natural language SQL generation                                         │
+│  ├─ Analytics & aggregations                                                │
+│  ├─ Schema inspection                                                       │
+│  ├─ Data quality checks                                                     │
+│  ├─ Anomaly detection                                                       │
+│  └─ Customer insights                                                       │
+│                                                                             │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+╔════════════════════════════════════════════════════════════════════════════════╗
+║                          TECHNOLOGY STACK SUMMARY                              ║
+╠════════════════════════════════════════════════════════════════════════════════╣
+║ Frontend:  React 19 | Vite 7 | Tailwind CSS 4 | React Flow 12 | React Query 5 ║
+║ Backend:   FastAPI | Google ADK | Gemini 2.5 Flash Lite | Python 3.11/3.13   ║
+║ Database:  PostgreSQL | asyncpg | SQLAlchemy                                   ║
+║ DevOps:    Docker (multi-stage) | Docker Compose | Nginx | Cloud Run           ║
+║ Tools:     Make | pnpm | pytest | MCP (Model Context Protocol)                ║
+╚════════════════════════════════════════════════════════════════════════════════╝
+
+╔════════════════════════════════════════════════════════════════════════════════╗
+║                          DATA FLOW EXAMPLES                                    ║
+╠════════════════════════════════════════════════════════════════════════════════╣
+║                                                                                ║
+║ 1. CHAT INTERACTION                                                            ║
+║    User Input (Chat) → App.jsx → POST /chat → Coordinator Agent               ║
+║    → SQL Agent (queries DB) → Response → Display in sidebar                    ║
+║                                                                                ║
+║ 2. ER DIAGRAM VISUALIZATION                                                   ║
+║    Component Mount → useQuery GET /er-diagram → SchemaService                  ║
+║    → React Flow nodes/edges → Render graph with @xyflow/react                 ║
+║                                                                                ║
+║ 3. WORKFLOW EXECUTION (Streaming)                                              ║
+║    User clicks "Run" → POST /workflow/{type} → Server-Sent Events stream       ║
+║    → Frontend parses "data: {...}" → Update progress → Display report          ║
+║                                                                                ║
+║ 4. SESSION MANAGEMENT                                                         ║
+║    App.jsx generates UUID → localStorage → POST /chat with session_id          ║
+║    → Session Service maintains context → GET /chat/history retrieves state     ║
+║                                                                                ║
+╚════════════════════════════════════════════════════════════════════════════════╝
+
+╔════════════════════════════════════════════════════════════════════════════════╗
+║                          DEPLOYMENT ARCHITECTURE                               ║
+╠════════════════════════════════════════════════════════════════════════════════╣
+║                                                                                ║
+║ DEVELOPMENT (Local)                                                            ║
+║ ├─ Frontend: http://localhost:5173 (Vite dev server)                          ║
+║ ├─ Backend: http://localhost:8000 (FastAPI dev server)                        ║
+║ ├─ Database: localhost:5432 (PostgreSQL)                                      ║
+║ └─ Hot reload enabled for both                                                ║
+║                                                                                ║
+║ PRODUCTION (Docker)                                                            ║
+║ ├─ Stage 1: Node 20 Alpine → builds React (pnpm build)                        ║
+║ ├─ Stage 2: Python 3.11 Slim → installs Python deps                           ║
+║ ├─ Stage 3: Python 3.11 Slim → final image                                    ║
+║ │   ├─ Port 8080: FastAPI (serves both API & static files)                    ║
+║ │   ├─ Static files: React SPA from dist/                                     ║
+║ │   ├─ Health check: /health endpoint                                          ║
+║ │   └─ Environment: PYTHONPATH, PORT, GOOGLE_API_KEY                          ║
+║ │                                                                              ║
+║ └─ Cloud Run: Auto-scalable, managed container service                        ║
+║              Project: hackathon-476317                                        ║
+║              Region: us-central1                                              ║
+║                                                                                ║
+╚════════════════════════════════════════════════════════════════════════════════╝
